@@ -286,7 +286,7 @@ repo: `database/tables/ocr_extraction_tables.sql`,
 
 **Who fills the queue: the database, not the worker.** Report QC queues
 files the moment it passes; the MySQL event `ev_queue_ocr_reports` (every
-10 min, `sp_job_queue_ocr_reports`) re-queues reports stuck in PROCESSING
+1 min since Nov 27 2026 — was 10 min; `sp_job_queue_ocr_reports`) re-queues reports stuck in PROCESSING
 > 30 min and queues QC-passed pathology files that are not queued yet
 (cases from before OCR existed, anything QC missed) — at most 200 per run,
 oldest first — and logs each run in `tbl_ocr_job_log`

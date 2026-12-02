@@ -232,7 +232,7 @@ The worker log should start with its settings (`api=http://192.168.40.45:8012`
 and `double OCR=on for reports with double_ocr = 1 (second: tesseract)`),
 then show `saved report ...` lines as it works through the queue. Filling
 the queue is the database's job: report QC queues each case's pathology
-files, and the MySQL event `ev_queue_ocr_reports` (every 10 min) queues
+files, and the MySQL event `ev_queue_ocr_reports` (every minute) queues
 anything QC missed and re-queues reports stuck in PROCESSING.
 
 Logs (append-only, in `paddleocr\logs\service\`): `ocr-service.log`,

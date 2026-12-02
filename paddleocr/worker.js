@@ -4,7 +4,7 @@
 //
 // The database fills the queue: report QC (sp_update_qc_remark) queues each
 // case's pathology files, and the MySQL event ev_queue_ocr_reports (every
-// 10 min) queues anything QC missed and re-queues reports stuck in
+// minute) queues anything QC missed and re-queues reports stuck in
 // PROCESSING (database/stored_procedures/ocr_queue_job.sql). This worker
 // only consumes it: claim the next QUEUED report (POST api/Ocr/ClaimReport)
 // → fetch the file → run the same pipeline as the web demo (pipeline.js) →

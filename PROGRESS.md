@@ -224,6 +224,25 @@ model. The fast option is what's active right now.
 
 ## Bugs found and fixed (currently active)
 
+0. **(Dec 2) Ranges printed with a doubled dash got no min/max.** Reported
+   from UAT: "min and max not extracting, even on digital reports". Of
+   1 748 UAT test rows, every plain "a - b" range was split right (0 wrong of
+   1 025), but 120 rows printed as `6.0 -- 8.0` (digital PDFs from several
+   labs: KFT / LFT / lipid / FBS / ESR reports) had
+   min/max NULL: in `validate.js` `parseRangeText` the second `-` was read
+   as the minus sign of the max (`-?` in NUM), then the space before the
+   digit broke the match. Fix: collapse a run of dashes to one before
+   matching. Checked over every range string on dev + UAT (11 968 rows,
+   1 516 distinct, sex unknown / M / F): 199 rows newly split, 1 corrected
+   (`06 —-36m` gave max **-36**, now 36), no existing split changed. Same
+   file copied to tesseract-ocr / unlimited-ocr / hybrid-ocr / regex-based.
+   Left as is (per the design rule — single report or not a range): one
+   scanned report whose OCR put the dash after both numbers (`0.4 1.4 -`,
+   `to 450000`, Bio_Report, 31 rows); cumulative "previous results" columns
+   (`18.00 22.00 24.00`) and a water analysis (`0 5`) — not ranges.
+   Text ranges (`ABSENT`, `Clear`, `Negative`) correctly have no min/max.
+   Rows already in the DB keep NULL until their report is re-processed.
+
 1. **Node's default `fetch` timeout (300s) was killing long Ollama/PaddleOCR
    calls.** Both `stream:false` (Ollama) and the PaddleOCR HTTP call only
    return a response after all work is done, so any run over 5 minutes
@@ -1851,6 +1870,23 @@ the worker's key accepted). Next: step 3 on a server —
 added and checked in a fresh venv: installs, boots, reads a real page). The
 frontend and main PIMS backend need no change: double OCR has no UI, and
 digitization's SPs are untouched.
+
+**Nov 19–27 on UAT:** worker running on the server (`Server-2`, scheduled
+tasks; `.env` still lacks `PIPELINE_VERSION`, double OCR not yet confirmed
+on — see the Nov 19 check). **Nov 27: QC no longer queues OCR.** Since
+Nov 26 the backend's QC calls `sp_update_qc_remark_apt` (`QCAptDAL.cs`),
+which has no OCR step (the old `sp_update_qc_remark` 3.7.1 block is no
+longer called), so every report waited for the 10-min event (`ocr_remark`
+"Queued by sweep"; reports 343–345 picked up the second they were queued, so
+the worker itself was fine). Fix prepared, not applied: parent repo
+`database/stored_procedures/qc_remark_apt_ocr_queue.sql` — `_apt` exactly as
+on UAT plus a call to `sp_run_queue_missed_ocr_reports` after its commit
+when `p_status = 22` (the event's own routine; no result set, own
+transaction). Compile-checked on dev under a temporary name; the user's UAT
+dump (Nov 27 12:20) has the identical `_apt`. **Also Nov 27 (applied on
+UAT):** `ev_queue_ocr_reports` now runs every **1 minute** (was 10;
+parent repo `database/stored_procedures/ocr_queue_event_1min.sql`), so even
+without the QC fix a report waits at most ~1 min.
 
 Before the rollout UAT had only the `OcrEngine` lookup; missing were
 `double_ocr` / `ocr_engine_id` / `second_ocr_engine_id` (report),

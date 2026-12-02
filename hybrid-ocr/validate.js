@@ -22,14 +22,17 @@ function parseLeadingNumber(str) {
 const NUM = '-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
 
 // One range expression, no sex labels: "12 - 15", "13.0 – 17.0", "13 to 17",
-// "0.6-1.2 mg/dL", "Adults: 44 - 147", "Normal - 70 - 100", "Up to 40",
-// "< 200", "<= 5", "> 40". Several "a - b" pairs → the last one (the most
-// specific, e.g. after an "Adults:" label). null when nothing parses —
-// that correctly falls back to "needs a human" rather than a guess.
+// "0.6-1.2 mg/dL", "6.0 -- 8.0", "Adults: 44 - 147", "Normal - 70 - 100",
+// "Up to 40", "< 200", "<= 5", "> 40". Several "a - b" pairs → the last one
+// (the most specific, e.g. after an "Adults:" label). null when nothing
+// parses — that correctly falls back to "needs a human" rather than a guess.
 function parseRangeText(text) {
   const s = String(text || '')
     .replace(/,/g, '')
     .replace(/[‐-―−]/g, '-')                       // en/em dash, minus sign
+    // "6.0 -- 8.0": some labs print the dash doubled; the second '-' was
+    // read as the minus sign of the max and the range didn't parse at all
+    .replace(/-{2,}/g, '-')
     .replace(new RegExp(`(${NUM})\\s+to\\s+(${NUM})`, 'gi'), '$1 - $2');
 
   // minText / maxText: the numbers exactly as printed ("0.10", not 0.1) —
