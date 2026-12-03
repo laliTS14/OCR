@@ -20,6 +20,9 @@
 //                                  uploaded + QC passed) and save it now (api/Ocr/QueueManualReport)
 //   add --double to either --file mode: the report asks for double OCR (as
 //                                  tbl_ocr_report_details.double_ocr = 1 would)
+//   add --sex Male|Female and/or --age <years> to either --file mode: the
+//                                  applicant's profile for picking the reference
+//                                  range (as ClaimReport's case Gender / DOB would)
 //
 // OCR engines (ocrEngines.js): OCR_PRIMARY_ENGINE (RapidOCR) reads the
 // scanned pages — that result is THE result (api/Ocr/SaveOcrResult →
@@ -117,11 +120,31 @@ function nameMatches(reportName, caseName) {
   return short.every((w) => long.includes(w)) ? 1 : 0;
 }
 
+// The applicant's gender / age from the PIMS case (ClaimReport: Gender,
+// DOB 'YYYY-MM-DD', Age) → validate.js's patient profile, used to pick the
+// applicant's reference range when a test prints several. Age is taken at
+// today's date from the DOB, else the case's age; anything missing falls
+// back to the report header. null when the case gives neither.
+function caseProfile(job) {
+  const sex = /^(male|female)$/i.test(String(job.Gender || '').trim()) ? String(job.Gender).trim() : null;
+  let age = null;
+  const m = String(job.DOB || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const dob = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+    const years = (Date.now() - dob) / (365.25 * 24 * 3600 * 1000);
+    if (years >= 0 && years < 130) age = years;
+  }
+  if (age == null && job.Age != null && Number(job.Age) >= 0 && Number(job.Age) < 130) age = Number(job.Age);
+  return sex || age != null ? { sex, age, source: 'case' } : null;
+}
+
 // validated pipeline output → the API's Rows (one per test, in report
 // order). Value and the range are stored as printed; min / max come split
 // by the pipeline (validate.js range_min / range_max — each number exactly
-// as printed, null = open end or no numeric range). OcrEngine / Confidence /
-// ConfidenceNote come from doubleOcr.js (engine lookup code, HIGH/MEDIUM/LOW).
+// as printed, null = open end or no numeric range) and RangeBasis says whose
+// range that is when several were printed (Female, Child …). OcrEngine /
+// Confidence / ConfidenceNote come from doubleOcr.js (engine lookup code,
+// HIGH/MEDIUM/LOW).
 function buildRows(validated) {
   const rows = [];
   for (const report of validated.reports || []) {
@@ -143,6 +166,7 @@ function buildRows(validated) {
         OcrEngine: clean(row.ocr_engine, 30) || null,
         Confidence: clean(row.ocr_confidence, 10) || null,
         ConfidenceNote: clean(row.ocr_note, 500) || null,
+        RangeBasis: clean(row.range_basis, 50) || null,
       });
     }
   }
@@ -214,7 +238,7 @@ function checkFileBytes(buf, claimedMime) {
 // doubleOcr: the report's own double-OCR flag (double_ocr); it runs only if
 // the .env flags allow it too (ocrEngines.doubleOcrFor).
 // → { body: SaveOcrResult body, tesseract: SaveTesseractResult body | null }
-async function extractForApi(buffer, mimetype, fileName, clientName, txLog, { doubleOcr = false } = {}) {
+async function extractForApi(buffer, mimetype, fileName, clientName, txLog, { doubleOcr = false, patientProfile = null } = {}) {
   // The OCR page cache is keyed by file name (pageReader.js); DC uploads
   // often share names ("report.pdf"), so prefix the content hash — two
   // different files can then never share cached OCR text.
@@ -222,13 +246,13 @@ async function extractForApi(buffer, mimetype, fileName, clientName, txLog, { do
   const cacheSafeName = `${fileHash.slice(0, 16)}_${path.basename(fileName || 'report')}`;
   const t0 = Date.now();
   const result = await extractWithOcrEngines(buffer, mimetype, cacheSafeName, {
-    primaryEngine: primaryName(), secondEngine: doubleOcrFor(doubleOcr), typeIds: ['ALL'], engine: ENGINE, txLog,
+    primaryEngine: primaryName(), secondEngine: doubleOcrFor(doubleOcr), typeIds: ['ALL'], engine: ENGINE, txLog, patientProfile,
   });
   const { validated, triageStage } = result;
   const patient = validated.patient || {};
   const first = (validated.reports || [])[0] || {};
   const resultJson = JSON.stringify({
-    pipelineVersion: PIPELINE_VERSION, engine: ENGINE, ocr: result.ocr,
+    pipelineVersion: PIPELINE_VERSION, engine: ENGINE, ocr: result.ocr, rangePatient: validated.rangePatient,
     pages: result.doc.pageTypes.map(({ page, type }) => ({ page, type })),
     sourceCheckRemoved: result.removed, timings: result.timings, data: validated,
   });
@@ -299,7 +323,7 @@ async function extractAndSave(api, workerName, job, buffer, mimetype, txLog) {
   const label = `report ${job.OcrReportId} (case ${job.CaseId}, ${job.FileName})`;
   const t0 = Date.now();
   mimetype = checkFileBytes(buffer, mimetype); // the real type, whatever the extension says
-  const { body, tesseract } = await extractForApi(buffer, mimetype, job.FileName, job.ClientName, txLog, { doubleOcr: Number(job.DoubleOcr) === 1 });
+  const { body, tesseract } = await extractForApi(buffer, mimetype, job.FileName, job.ClientName, txLog, { doubleOcr: Number(job.DoubleOcr) === 1, patientProfile: caseProfile(job) });
   const saved = await api.call('/api/Ocr/SaveOcrResult', {
     OcrReportId: job.OcrReportId, WorkerName: workerName, ...body, ProcessingMs: Date.now() - t0,
   });
@@ -361,9 +385,9 @@ async function processOne(api, workerName) {
 
 // ---------- modes ----------
 
-async function dryRun(file, doubleOcr) {
+async function dryRun(file, doubleOcr, patientProfile) {
   const buffer = fs.readFileSync(file);
-  const { body, tesseract } = await extractForApi(buffer, checkFileBytes(buffer, null), path.basename(file), process.env.DRY_RUN_CLIENT_NAME || '', null, { doubleOcr });
+  const { body, tesseract } = await extractForApi(buffer, checkFileBytes(buffer, null), path.basename(file), process.env.DRY_RUN_CLIENT_NAME || '', null, { doubleOcr, patientProfile });
   const show = (label, b) => {
     const { Rows, RawText, ResultJson, ...header } = b;
     console.log(`===== ${label}`);
@@ -371,7 +395,7 @@ async function dryRun(file, doubleOcr) {
     if (Rows.length) {
       console.table(Rows.map((x) => ({
         type: x.ReportTypeCode, test: x.TestNameRaw, value: x.Value, unit: x.Unit,
-        range: x.RangeRaw, min: x.MinRange, max: x.MaxRange, page: x.PageNo,
+        range: x.RangeRaw, min: x.MinRange, max: x.MaxRange, basis: x.RangeBasis, page: x.PageNo,
         engine: x.OcrEngine, conf: x.Confidence,
       })));
     }
@@ -386,7 +410,7 @@ async function dryRun(file, doubleOcr) {
 // already claimed by this process, one attempt) and save it right away.
 // Everything after the queue rows (OCR, SaveOcrResult, test mapping, case
 // progress) is the real path. The case needs a digitization record.
-async function manualUpload(file, caseId, doubleOcr) {
+async function manualUpload(file, caseId, doubleOcr, patientProfile) {
   const ext = path.extname(file).toLowerCase();
   const buffer = fs.readFileSync(file);
   checkFileBytes(buffer, null); // fail before queueing anything if it isn't a PDF / image
@@ -395,7 +419,8 @@ async function manualUpload(file, caseId, doubleOcr) {
   const fileName = path.basename(file, ext).slice(0, 255);
   try {
     const q = await api.call('/api/Ocr/QueueManualReport', { CaseId: caseId, FileName: fileName, FileExtension: ext, WorkerName: workerName, DoubleOcr: doubleOcr ? 1 : 0 });
-    const job = { OcrReportId: q.OcrReportId, CaseId: caseId, FileName: fileName, ClientName: q.ClientName, DoubleOcr: doubleOcr ? 1 : 0 };
+    const job = { OcrReportId: q.OcrReportId, CaseId: caseId, FileName: fileName, ClientName: q.ClientName, DoubleOcr: doubleOcr ? 1 : 0,
+      Gender: patientProfile && patientProfile.sex, Age: patientProfile && patientProfile.age };
     console.log(`Queued manual upload: case ${caseId} (${q.ClientName}), ocr_case_id ${q.OcrCaseId}, ocr_report_id ${q.OcrReportId}`);
 
     const t0 = Date.now();
@@ -403,7 +428,7 @@ async function manualUpload(file, caseId, doubleOcr) {
       const { body } = await extractAndSave(api, workerName, job, buffer, null, createTransactionLog(`ocr${q.OcrReportId}_manual_${fileName}`));
       console.table(body.Rows.map((x) => ({
         type: x.ReportTypeCode, test: x.TestNameRaw, value: x.Value, unit: x.Unit, range: x.RangeRaw, min: x.MinRange, max: x.MaxRange,
-        engine: x.OcrEngine, conf: x.Confidence,
+        basis: x.RangeBasis, engine: x.OcrEngine, conf: x.Confidence,
       })));
       console.log(`Saved. Mapping (test_id / sub_test_id) is filled in the DB — check with:\n` +
         `  SELECT * FROM tbl_ocr_data WHERE ocr_report_id = ${q.OcrReportId} AND is_active = 1;`);
@@ -457,11 +482,15 @@ if (require.main === module) {
   // the primary engine must be usable before any report is claimed
   try { getEngine(primaryName()); } catch (err) { console.error(err.message); process.exit(1); }
   const doubleOcr = args.includes('--double');
+  const argOf = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+  const cliProfile = argOf('--sex') || argOf('--age') != null
+    ? caseProfile({ Gender: argOf('--sex'), Age: argOf('--age') != null ? Number(argOf('--age')) : null })
+    : null;
   if (doubleOcr && !doubleOcrFor(true)) console.log(`!! --double: double OCR cannot run with these flags — ${ocrConfig().problems.join(' ') || 'OCR_DOUBLE_ENABLED is off'}.`);
-  (fileIdx >= 0 && caseId ? manualUpload(args[fileIdx + 1], caseId, doubleOcr)
-    : fileIdx >= 0 ? dryRun(args[fileIdx + 1], doubleOcr)
+  (fileIdx >= 0 && caseId ? manualUpload(args[fileIdx + 1], caseId, doubleOcr, cliProfile)
+    : fileIdx >= 0 ? dryRun(args[fileIdx + 1], doubleOcr, cliProfile)
       : run({ once: args.includes('--once') }))
     .catch((err) => { console.error(err.message); process.exit(1); });
 }
 
-module.exports = { toDbDateTime, nameMatches, buildRows };
+module.exports = { toDbDateTime, nameMatches, buildRows, caseProfile };

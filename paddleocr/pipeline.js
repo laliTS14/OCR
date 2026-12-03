@@ -124,7 +124,9 @@ function mergeCategorized(parts) {
 //              default OCR_PRIMARY_ENGINE). Double OCR is doubleOcr.js.
 // Every output report carries type_id, page_numbers and method
 // ('rules' / 'llm' / 'llm-fallback') next to the shared output contract.
-async function extractDocument(fileBuffer, mimetype, originalname, { typeIds = ['ALL'], engine = 'auto', txLog = null, ocrEngine = primaryName() } = {}) {
+// patientProfile ({ sex, age, source } — e.g. the PIMS case's gender / age)
+// picks the patient's reference range when a test prints several (validate.js).
+async function extractDocument(fileBuffer, mimetype, originalname, { typeIds = ['ALL'], engine = 'auto', txLog = null, ocrEngine = primaryName(), patientProfile = null } = {}) {
   const { triageStage, ocrStage, ocrDump, timings } = await runTriageAndRead(fileBuffer, mimetype, originalname, { ocrEngine });
   if (txLog) {
     txLog.writeJson('01_triage.json', { ...triageStage, timeMs: timings.triageMs });
@@ -184,7 +186,7 @@ async function extractDocument(fileBuffer, mimetype, originalname, { typeIds = [
 
   // ---- validation (deterministic code, not AI) ----
   const t4 = Date.now();
-  const validated = validate(categorized);
+  const validated = validate(categorized, patientProfile);
   timings.validateMs = Date.now() - t4;
   if (txLog) txLog.writeJson('04_validated.json', validated);
 

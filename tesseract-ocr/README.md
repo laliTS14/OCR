@@ -74,9 +74,8 @@ tables**, and never merged or compared in code:
 - On success, when at least one page was OCR'd,
   `tbl_ocr_report_details.second_ocr_engine_id` = TESSERACT (NULL for a
   digital PDF).
-- Parent repo SQL: on `health360_dev` since Nov 3; for UAT,
-  `database/stored_procedures/ocr_double_ocr_uat_rollout.sql` (Nov 18 — all
-  double-OCR columns, tables and procedures). Worker machine: the
+- Database: on `health360_dev` since Nov 3 and `health360_uat` since Nov 18
+  (all double-OCR columns, tables and procedures). Worker machine: the
   "Health360 OCR Tesseract Service" task from
   `../paddleocr/deploy/install-tasks.ps1`.
 - Comparing the two is a query for now, e.g. per test on one report:

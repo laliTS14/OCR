@@ -339,9 +339,8 @@ exists; Tesseract itself must be installed) and **Health360 OCR Worker**
 restarts its process 10 s after it exits or crashes; logs go to
 `paddleocr/logs/service/` (`ocr-service.log`, `tesseract-service.log`,
 `worker.log`, appended — no rotation). Double OCR also needs
-`OCR_DOUBLE_ENABLED=true` in `.env` and, on UAT, the parent repo's
-`database/stored_procedures/ocr_double_ocr_uat_rollout.sql` (see
-`PROGRESS.md` "UAT go-live"). The `.ps1` / `.cmd` files are kept pure ASCII: Windows
+`OCR_DOUBLE_ENABLED=true` in `.env` (its DB changes are on UAT since
+Nov 18 — see `PROGRESS.md` "UAT go-live"). The `.ps1` / `.cmd` files are kept pure ASCII: Windows
 PowerShell 5.1 reads BOM-less scripts as ANSI, and an em dash once broke
 the parse.
 

@@ -47,8 +47,8 @@ function tagRows(validated, engineName, ocrPages) {
 //               ocrPages, skipReason?, secondaryError? }
 //   secondary null, or the second engine's own result: { engine, validated
 //             (rows tagged), triageStage, doc, ocrDump, timings, ms }
-async function extractWithOcrEngines(buffer, mimetype, fileName, { primaryEngine, secondEngine = null, typeIds = ['ALL'], engine = 'rules', txLog = null } = {}) {
-  const a = await extractDocument(buffer, mimetype, fileName, { typeIds, engine, txLog, ocrEngine: primaryEngine });
+async function extractWithOcrEngines(buffer, mimetype, fileName, { primaryEngine, secondEngine = null, typeIds = ['ALL'], engine = 'rules', txLog = null, patientProfile = null } = {}) {
+  const a = await extractDocument(buffer, mimetype, fileName, { typeIds, engine, txLog, ocrEngine: primaryEngine, patientProfile });
   const ocrPages = ocrPagesOf(a);
   const ocr = {
     primary: engineCode(primaryEngine),
@@ -71,7 +71,7 @@ async function extractWithOcrEngines(buffer, mimetype, fileName, { primaryEngine
   };
   const t0 = Date.now();
   try {
-    const b = await extractDocument(buffer, mimetype, fileName, { typeIds, engine, txLog: subLog, ocrEngine: secondEngine });
+    const b = await extractDocument(buffer, mimetype, fileName, { typeIds, engine, txLog: subLog, ocrEngine: secondEngine, patientProfile });
     ocr.doubleOcrRan = true;
     result.secondary = {
       engine: engineCode(secondEngine),

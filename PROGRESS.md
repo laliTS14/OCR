@@ -224,6 +224,42 @@ model. The fast option is what's active right now.
 
 ## Bugs found and fixed (currently active)
 
+00. **(Dec 3) Reference range chosen by the applicant's gender / age.**
+   Requested: when a test prints ranges for several categories, store the
+   applicant's. `validate.js` now cuts the printed range at every category
+   label — sex (Male/Female/Men/Women; single M/F only when both appear),
+   age group (Adult, Child/Children/Paediatric, Infant, Newborn/Neonate,
+   Elderly; Pregnancy/Trimester never used) and age bands in years
+   ("1-5 Yrs", "< 1 yr", "> 60 Years") — and picks the segment that fits the
+   patient (band > group > sex), else the unlabelled range ("General"), else
+   none. Unknown sex with sex-specific ranges → none (no guess); unknown age
+   → adult. Also: a decimal comma ("0,6 - 1.2" was read as 6, "1,5" as 15;
+   "4,000" / "1,50,000" grouping still dropped).
+   - Patient profile: the PIMS case first (`sp_claim_ocr_report` now returns
+     Gender, Age, DOB 'YYYY-MM-DD' from `tbl_case_details`, joined on
+     `case_details_id = case_id`; UAT: gender on 115/115 cases, DOB 37,
+     age 48), the report header per field as fallback. Worker
+     `caseProfile()`; `validate(data, profile)`; `--sex` / `--age` for
+     `--file` runs. Result JSON has `rangePatient`.
+   - Stored: `range_raw` = full printed text (unchanged), `min_range` /
+     `max_range` = the applicant's range, new `tbl_ocr_data.range_basis` /
+     `tbl_ocr_data_tesseract.range_basis` = Male / Female / Adult / Child /
+     Infant / Newborn / Elderly / "Age 1-5 yrs" / combinations / General
+     (NULL when one range printed). Sent as p_data field 15 (was the unused
+     confidence_note) — still 15 fields, so any mix of old/new worker, API
+     and SQL keeps saving. Parent repo `database/stored_procedures/ocr_range_basis.sql`
+     (built from the UAT dump), OCR API `Gender`/`Age`/`RangeBasis`.
+   - Checked over every range on dev + UAT (11 968 rows, adult M / adult F /
+     unknown): 287 rows change, all corrections — women no longer get the
+     newborn range from "Male … Female … Newborn …", adults no longer get the
+     newborn/child range ("Adults : 4,000 - 11,000 Newborn : 10,000 - …" gave
+     10000–26000), a woman no longer gets a male-only range and vice versa,
+     "(M)<50 (F) <30" works. Left: one OCR'd "11:5-16" (→ 5–16).
+   - End to end on dev (Dec 3): SQL applied, API published locally, manual
+     upload as a 34-year-old woman → Haematocrit 36–47 [Female], Creatinine
+     0.55–1.02 [Female], ALP 46–116 [Adult], all 48 rows saved. The claim
+     SELECT returns Gender from the case. Not yet on UAT (SQL, API, worker).
+
 0. **(Dec 2) Ranges printed with a doubled dash got no min/max.** Reported
    from UAT: "min and max not extracting, even on digital reports". Of
    1 748 UAT test rows, every plain "a - b" range was split right (0 wrong of
@@ -1898,7 +1934,8 @@ tables, `sp_save_ocr_tesseract_result`, and the dev versions of
 Order (the new API calls the new `sp_save_ocr_result`, so the DB goes first;
 the new worker also works against the old API — it then just never
 double-OCRs):
-1. **SQL** — parent repo
+1. **SQL** (applied on UAT Nov 18; the script file was later removed in the
+   parent repo's Dec `database/` cleanup) — parent repo
    `database/stored_procedures/ocr_double_ocr_uat_rollout.sql`, generated from
    `health360_dev`: adds the 6 columns if missing, creates the 2 tables if
    missing, re-creates the 4 procedures (no DEFINER). Run in Workbench or
