@@ -1924,6 +1924,36 @@ UAT):** `ev_queue_ocr_reports` now runs every **1 minute** (was 10;
 parent repo `database/stored_procedures/ocr_queue_event_1min.sql`), so even
 without the QC fix a report waits at most ~1 min.
 
+**Dec 9: new per-test upload screen not queued.** Cases 751/752 on UAT
+never reached `tbl_ocr_case_list`: the upload screen now stores one file per
+test (`…_CBC`, `…_LFT`, `…_ECG`, `…_FMR_MER`, plus the untyped whole file)
+with only `test_mapping_id` (= `tbl_test_master.test_id`) set and
+`Group_type_id` / `Group_test_type_id` NULL, and the sweep only matched
+group 3 / 45 (job log: SUCCESS, 0 files every minute). Fix: parent repo
+`database/stored_procedures/ocr_queue_test_mapping.sql` — the sweep also
+queues rows with both group columns NULL whose test is pathology
+(`tbl_test_master.group_id = 3`). The NULL check matters: older rows with
+group 47/2 carry `test_mapping_id` 7 (LFT) on files that are really MER/ECG
+— a looser rule would have queued 22 such old files on UAT. On UAT the new
+rule picks exactly the 8 pathology files of 751/752 (ECG, MER, whole file
+skipped). Applied and run on dev (identical SP; queued 11 new-style dev
+test uploads), then on UAT Dec 9 15:10 — 751/752 queued within a minute,
+all 8 files DONE by 15:16. `sp_update_qc_remark` (3.7.1) still has only
+the old filter, but the backend no longer calls it (QC goes through
+`sp_update_qc_remark_apt`, which calls the sweep), so the sweep covers it.
+Still not queued: tests whose `tbl_test_master.group_id` is NULL (79 tests,
+ids 122–236) — test master data, not an SP issue.
+
+**Dec 17: UAT report files not downloadable since Dec 11.** Every UAT file
+queued after the Dec 11 DB move (cases 804, 808) failed with "File not found
+on the report-upload server": the rows' `file_path` is fine, but
+`REPORT_UPLOAD_BASE_URL` (`http://103.118.17.144:8077/HealthSphere360_ReportUpload`)
+returns its HTML page, and the files are not on `103.196.76.110:8001` or
+`192.168.40.45:8001` either. Open: find where UAT now stores uploads, point
+the server worker's `.env` there, re-queue. (The `health360_test` DB's files
+are served from `http://103.196.76.110:8001/HealthSphere_ReportUpload` — a
+local run against it Dec 16 processed 9 of 11 files, incl. case 813: 58 rows.)
+
 Before the rollout UAT had only the `OcrEngine` lookup; missing were
 `double_ocr` / `ocr_engine_id` / `second_ocr_engine_id` (report),
 `ocr_engine_id` / `confidence` / `confidence_note` (data), the two Tesseract
